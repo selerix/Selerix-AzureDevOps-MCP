@@ -14,6 +14,8 @@ This document outlines potential Azure DevOps integrations that could be impleme
 ### Creation and Updates
 - **createWorkItem** - Create a new work item
 - **updateWorkItem** - Update an existing work item
+- **addWorkItemTags** - Add tags to a work item, keeping the existing ones
+- **removeWorkItemTags** - Remove tags from a work item, keeping the others
 - **addWorkItemComment** - Add a comment to a work item
 - **updateWorkItemState** - Change the state of a work item
 - **assignWorkItem** - Assign a work item to a user

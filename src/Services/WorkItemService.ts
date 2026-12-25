@@ -38,7 +38,9 @@ import {
   GetWorkItemAttachmentParams,
   WorkItemAttachmentContent,
   DeleteWorkItemAttachmentParams,
-  DeletedWorkItemAttachment
+  DeletedWorkItemAttachment,
+  WorkItemTagsParams,
+  WorkItemTagsResult
 } from '../Interfaces/WorkItems';
 
 // Above this decoded size, base64Content is rejected outright rather than accepted: inlining
@@ -51,6 +53,27 @@ const MAX_BASE64_ATTACHMENT_BYTES = 1 * 1024; // 1 KB decoded
 
 // How many times removing an attachment is tried when the work item keeps changing underneath it.
 const MAX_ATTACHMENT_REMOVE_ATTEMPTS = 3;
+
+// How many times a tag change is tried when the work item keeps changing underneath it.
+const MAX_TAG_UPDATE_ATTEMPTS = 3;
+
+/** Trimmed, non-blank tags without case-insensitive duplicates. Throws on input that is not a tag. */
+function normalizeTags(tags: string[]): string[] {
+  const unique = new Map<string, string>();
+  for (const raw of tags || []) {
+    const tag = raw.trim();
+    if (/[;,]/.test(tag)) {
+      throw new Error(`Invalid tag "${tag}": a tag cannot contain ";" or ",". Pass each tag as its own item.`);
+    }
+    if (tag && !unique.has(tag.toLowerCase())) {
+      unique.set(tag.toLowerCase(), tag);
+    }
+  }
+  if (unique.size === 0) {
+    throw new Error('At least one non-blank tag is required.');
+  }
+  return Array.from(unique.values());
+}
 
 /** The attachment GUID in an attachment URL (lower case), or undefined when the URL has none. */
 function attachmentGuid(url: string | undefined): string | undefined {
@@ -318,6 +341,90 @@ export class WorkItemService extends AzureDevOpsService {
       return workItem;
     } catch (error) {
       console.error(`Error updating work item ${params.id}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Add tags to a work item, keeping the ones it already has
+   */
+  public async addWorkItemTags(params: WorkItemTagsParams): Promise<WorkItemTagsResult> {
+    return this.changeWorkItemTags(params, (current, requested) => {
+      const present = new Set(current.map(tag => tag.toLowerCase()));
+      const changed = requested.filter(tag => !present.has(tag.toLowerCase()));
+      return { tags: [...current, ...changed], changed };
+    });
+  }
+
+  /**
+   * Remove tags from a work item, keeping the others
+   */
+  public async removeWorkItemTags(params: WorkItemTagsParams): Promise<WorkItemTagsResult> {
+    return this.changeWorkItemTags(params, (current, requested) => {
+      const unwanted = new Set(requested.map(tag => tag.toLowerCase()));
+      return {
+        tags: current.filter(tag => !unwanted.has(tag.toLowerCase())),
+        changed: current.filter(tag => unwanted.has(tag.toLowerCase()))
+      };
+    });
+  }
+
+  /**
+   * Read the tags, apply a change and write the whole list back.
+   *
+   * The write is guarded by a JSON Patch test of the revision that was read, so an edit made in
+   * between is never overwritten: the patch is rejected and the change is applied to a new read.
+   */
+  private async changeWorkItemTags(
+    params: WorkItemTagsParams,
+    change: (current: string[], requested: string[]) => { tags: string[]; changed: string[] }
+  ): Promise<WorkItemTagsResult> {
+    try {
+      const requested = normalizeTags(params.tags);
+      const witApi = await this.getWorkItemTrackingApi();
+
+      for (let attempt = 1; ; attempt++) {
+        const workItem = await witApi.getWorkItem(
+          params.id,
+          undefined,
+          undefined,
+          undefined,
+          this.config.project
+        );
+        const field: string | undefined = workItem.fields?.['System.Tags'];
+        const current = (field || '').split(';').map(tag => tag.trim()).filter(Boolean);
+        const { tags, changed } = change(current, requested);
+        if (changed.length === 0) {
+          return { workItemId: params.id, tags, changed, rev: workItem.rev };
+        }
+
+        const path = '/fields/System.Tags';
+        const write: JsonPatchOperation = tags.length === 0
+          ? { op: Operation.Remove, path }
+          : { op: field ? Operation.Replace : Operation.Add, path, value: tags.join('; ') };
+
+        try {
+          const updated = await witApi.updateWorkItem(
+            undefined,
+            [{ op: Operation.Test, path: '/rev', value: workItem.rev }, write],
+            params.id,
+            this.config.project
+          );
+          return { workItemId: params.id, tags, changed, rev: updated?.rev };
+        } catch (error) {
+          if (!isRevisionConflict(error)) {
+            throw error;
+          }
+          if (attempt >= MAX_TAG_UPDATE_ATTEMPTS) {
+            throw new Error(
+              `Work item ${params.id} kept changing while its tags were being updated ` +
+              `(${attempt} attempts), so nothing was changed. Try again.`
+            );
+          }
+        }
+      }
+    } catch (error) {
+      console.error(`Error changing tags of work item ${params.id}:`, error);
       throw error;
     }
   }

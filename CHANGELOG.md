@@ -7,6 +7,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `addWorkItemTags` and `removeWorkItemTags` - add or remove individual work item tags while keeping the
+  others. They read the current tags and write the list back with a revision-guarded patch, retrying on a
+  conflict. `updateWorkItem` is unchanged.
+
 ## [1.7.3] - 2026-10-15
 
 Version 1.7.2 was not released; 1.7.3 follows 1.7.1.
