@@ -52,6 +52,26 @@ export interface UpdateWorkItemParams {
 }
 
 /**
+ * Interface for adding tags to, or removing tags from, a work item
+ */
+export interface WorkItemTagsParams {
+  id: number;
+  tags: string[];
+}
+
+/**
+ * The tags of a work item after addWorkItemTags/removeWorkItemTags
+ */
+export interface WorkItemTagsResult {
+  workItemId: number;
+  /** All tags now on the work item. */
+  tags: string[];
+  /** The tags this call added or removed; empty when nothing had to be written. */
+  changed: string[];
+  rev?: number;
+}
+
+/**
  * Interface for adding a comment to a work item
  */
 export interface AddWorkItemCommentParams {

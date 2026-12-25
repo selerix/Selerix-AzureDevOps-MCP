@@ -171,6 +171,38 @@ async function main() {
       }
     );
     
+    allowedTools.has("addWorkItemTags") && server.tool("addWorkItemTags",
+      "Add tags to a work item, keeping the tags it already has",
+      {
+        id: idSchema.describe("ID of the work item"),
+        tags: z.array(z.string()).min(1).describe("Tags to add, one per item")
+      },
+      async (params, extra) => {
+        const result = await workItemTools.addWorkItemTags(params);
+        return {
+          content: result.content,
+          rawData: result.rawData,
+          isError: result.isError
+        };
+      }
+    );
+    
+    allowedTools.has("removeWorkItemTags") && server.tool("removeWorkItemTags",
+      "Remove tags from a work item, keeping its other tags. Use this to remove tags instead of updateWorkItem",
+      {
+        id: idSchema.describe("ID of the work item"),
+        tags: z.array(z.string()).min(1).describe("Tags to remove, one per item")
+      },
+      async (params, extra) => {
+        const result = await workItemTools.removeWorkItemTags(params);
+        return {
+          content: result.content,
+          rawData: result.rawData,
+          isError: result.isError
+        };
+      }
+    );
+    
     allowedTools.has("addWorkItemComment") && server.tool("addWorkItemComment", 
       "Add a comment to a work item",
       {

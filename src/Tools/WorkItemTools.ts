@@ -8,6 +8,7 @@ import {
   MyWorkItemsParams,
   CreateWorkItemParams,
   UpdateWorkItemParams,
+  WorkItemTagsParams,
   AddWorkItemCommentParams,
   GetWorkItemCommentsParams,
   UpdateWorkItemCommentParams,
@@ -117,6 +118,38 @@ export class WorkItemTools {
       return formatMcpResponse(workItem, `Updated work item: ${params.id}`);
     } catch (error) {
       console.error('Error in updateWorkItem tool:', error);
+      return formatErrorResponse(error);
+    }
+  }
+
+  /**
+   * Add tags to a work item
+   */
+  public async addWorkItemTags(params: WorkItemTagsParams): Promise<McpResponse> {
+    try {
+      const result = await this.workItemService.addWorkItemTags(params);
+      const message = result.changed.length
+        ? `Added tag(s) ${result.changed.join('; ')} to work item ${params.id}`
+        : `No change: work item ${params.id} already has these tag(s)`;
+      return formatMcpResponse(result, message);
+    } catch (error) {
+      console.error('Error in addWorkItemTags tool:', error);
+      return formatErrorResponse(error);
+    }
+  }
+
+  /**
+   * Remove tags from a work item
+   */
+  public async removeWorkItemTags(params: WorkItemTagsParams): Promise<McpResponse> {
+    try {
+      const result = await this.workItemService.removeWorkItemTags(params);
+      const message = result.changed.length
+        ? `Removed tag(s) ${result.changed.join('; ')} from work item ${params.id}`
+        : `No change: work item ${params.id} has none of these tag(s)`;
+      return formatMcpResponse(result, message);
+    } catch (error) {
+      console.error('Error in removeWorkItemTags tool:', error);
       return formatErrorResponse(error);
     }
   }
