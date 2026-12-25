@@ -87,7 +87,7 @@ function isRevisionConflict(error: unknown): boolean {
   return (
     e?.statusCode === 409 ||
     e?.statusCode === 412 ||
-    /TF26071|changed by someone else|test operation|precondition|conflict/i.test(e?.message ?? '')
+    /TF26071|changed by someone else|test operation|revision number does not match|precondition|conflict/i.test(e?.message ?? '')
   );
 }
 

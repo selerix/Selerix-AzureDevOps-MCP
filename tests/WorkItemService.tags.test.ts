@@ -120,6 +120,30 @@ describe('WorkItemService tag methods', () => {
       expect(result.rev).toBe(6);
     });
 
+    it('retries a revision mismatch that Azure DevOps returns as HTTP 400', async () => {
+      mockWitApi.getWorkItem.mockResolvedValue(workItem(4, 'b3m; RT'));
+      mockWitApi.updateWorkItem
+        .mockRejectedValueOnce(Object.assign(
+          new Error('The revision number does not match the expected value. Please refresh the data and try again.'),
+          { statusCode: 400 }
+        ))
+        .mockResolvedValueOnce({ id: 42, rev: 6 });
+
+      const result = await service.removeWorkItemTags({ id: 42, tags: ['b3m'] });
+
+      expect(result.rev).toBe(6);
+    });
+
+    it('does not retry other HTTP 400 errors', async () => {
+      mockWitApi.getWorkItem.mockResolvedValue(workItem(4, 'b3m'));
+      mockWitApi.updateWorkItem.mockRejectedValue(
+        Object.assign(new Error('TF401320: Rule Error'), { statusCode: 400 })
+      );
+
+      await expect(service.removeWorkItemTags({ id: 42, tags: ['b3m'] })).rejects.toThrow('TF401320');
+      expect(mockWitApi.updateWorkItem).toHaveBeenCalledTimes(1);
+    });
+
     it('gives up after three conflicts', async () => {
       mockWitApi.getWorkItem.mockResolvedValue(workItem(4, 'b3m'));
       mockWitApi.updateWorkItem.mockRejectedValue(
