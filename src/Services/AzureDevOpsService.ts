@@ -114,6 +114,8 @@ export class AzureDevOpsService {
    * Get the WorkItemTracking API client
    */
   protected async getWorkItemTrackingApi(): Promise<WorkItemTrackingApi> {
+    // Attachment uploads are streams, which can't be sent again after a 401: renew the token first.
+    await this.config.entraAuthHandler?.ensureToken();
     return await this.connection.getWorkItemTrackingApi();
   }
 

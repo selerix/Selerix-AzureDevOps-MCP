@@ -1,3 +1,4 @@
+import * as http from "http";
 import { AccessToken, DefaultAzureCredential } from "@azure/identity";
 import * as VsoBaseInterfaces from "azure-devops-node-api/interfaces/common/VsoBaseInterfaces";
 import { IRequestHandler } from "azure-devops-node-api/interfaces/common/VsoBaseInterfaces";
@@ -11,6 +12,8 @@ export class EntraAuthHandler implements IRequestHandler {
     "499b84ac-1321-427f-aa17-267ca6975798/.default";
 
   private authHandler: IRequestHandler | undefined;
+  private pendingToken: Promise<void> | undefined;
+
   private constructor() { // Made constructor private
     this.credential = new DefaultAzureCredential();
   }
@@ -29,12 +32,27 @@ export class EntraAuthHandler implements IRequestHandler {
     return this.token!.expiresOnTimestamp <= currentTime + 60000;
   }
 
-  private async ensureToken() {
-    if (!this.token || this.isTokenExpired()) {
-      this.token = await this.credential.getToken(this.scope);
-      this.authHandler = azdev.getHandlerFromToken(this.token.token);
+  /**
+   * Gets a new token when there is none or the current one has expired. Requests that arrive while a
+   * new token is on its way wait for the same one, so the Azure CLI isn't started once per request.
+   */
+  public async ensureToken(): Promise<void> {
+    if (this.token && !this.isTokenExpired()) {
+      return;
     }
+    if (!this.pendingToken) {
+      this.pendingToken = this.requestToken().finally(() => {
+        this.pendingToken = undefined;
+      });
+    }
+    await this.pendingToken;
   }
+
+  private async requestToken(): Promise<void> {
+    this.token = await this.credential.getToken(this.scope);
+    this.authHandler = azdev.getHandlerFromToken(this.token.token);
+  }
+
   public prepareRequest(options: VsoBaseInterfaces.IRequestOptions): void {
     if (this.authHandler) {
       this.authHandler.prepareRequest(options);
@@ -43,29 +61,42 @@ export class EntraAuthHandler implements IRequestHandler {
     // If it fails with 401, canHandleAuthentication and handleAuthentication will be invoked.
   }
 
+  /**
+   * Azure DevOps answers an expired token with a 401. Only that case is handled here: a 401 for the
+   * current, still valid token means the account has no access, and a new token wouldn't change that.
+   */
   public canHandleAuthentication(
     response: VsoBaseInterfaces.IHttpClientResponse
   ): boolean {
-    if (this.authHandler) {
-      return this.authHandler.canHandleAuthentication(response);
+    if (response.message.statusCode !== 401) {
+      return false;
     }
-    // If authHandler is not set, we can handle it if it's a 401 error
-    // typically handled by token-based authentication.
-    // This condition is standard in azure-devops-node-api handlers.
-    return response.message.statusCode === 401 &&
-           (response.message.statusMessage || "").toLowerCase().indexOf("non-authoritative") === -1;
+    return !this.token || this.isTokenExpired() || this.wasSentWithOlderToken(response);
   }
 
+  /** True when another request has renewed the token since this one was sent. */
+  private wasSentWithOlderToken(response: VsoBaseInterfaces.IHttpClientResponse): boolean {
+    // Node sets `req` on a client response; the type doesn't declare it.
+    const request = (response.message as { req?: http.ClientRequest }).req;
+    const sent = request?.getHeader("authorization");
+    return typeof sent === "string" && sent !== `Bearer ${this.token!.token}`;
+  }
+
+  /**
+   * Renews the token and sends the request again, once. The library's own bearer handler can't do
+   * this, so without it every call fails about an hour after the server started.
+   */
   public async handleAuthentication(
     httpClient: VsoBaseInterfaces.IHttpClient,
     requestInfo: VsoBaseInterfaces.IRequestInfo,
     objs: any
   ): Promise<VsoBaseInterfaces.IHttpClientResponse> {
     await this.ensureToken();
-    return this.authHandler!.handleAuthentication(
-      httpClient,
-      requestInfo,
-      objs
-    );
+    if (objs && typeof objs !== "string") {
+      // The rejected request has already read the stream, so it can't be sent again.
+      throw new Error("The Azure DevOps sign-in expired during the upload and has been renewed. Try the upload again.");
+    }
+    this.prepareRequest(requestInfo.options);
+    return httpClient.requestRaw(requestInfo, objs);
   }
 }

@@ -7,6 +7,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- With `AZURE_DEVOPS_AUTH_TYPE=entra`, the server now renews its token. Before, it used the token from startup
+  until that expired, so every call failed with a 401 after about an hour.
+
 ## [1.7.4] - 2026-12-25
 
 ### Added
