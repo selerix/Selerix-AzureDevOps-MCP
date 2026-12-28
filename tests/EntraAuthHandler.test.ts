@@ -45,9 +45,7 @@ describe('EntraAuthHandler', () => {
 
     let issued = 0;
     getToken = jest.fn(async () => ({ token: 'token-' + ++issued, expiresOnTimestamp: Date.now() + HOUR }));
-    // The constructor is private; each test needs its own handler rather than the shared instance.
-    handler = new (EntraAuthHandler as any)();
-    handler.credential = { getToken };
+    handler = new EntraAuthHandler({ getToken });
     await handler.ensureToken();
   });
 

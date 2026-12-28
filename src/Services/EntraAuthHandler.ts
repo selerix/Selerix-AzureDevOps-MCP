@@ -1,29 +1,21 @@
 import * as http from "http";
-import { AccessToken, DefaultAzureCredential } from "@azure/identity";
+import { AccessToken, DefaultAzureCredential, TokenCredential } from "@azure/identity";
 import * as VsoBaseInterfaces from "azure-devops-node-api/interfaces/common/VsoBaseInterfaces";
 import { IRequestHandler } from "azure-devops-node-api/interfaces/common/VsoBaseInterfaces";
 import * as azdev from "azure-devops-node-api";
 
 export class EntraAuthHandler implements IRequestHandler {
-  private static instance: EntraAuthHandler;
   private token: AccessToken | undefined;
-  private readonly credential: DefaultAzureCredential;
+  private readonly credential: Pick<TokenCredential, "getToken">;
   private readonly scope: string =
     "499b84ac-1321-427f-aa17-267ca6975798/.default";
 
   private authHandler: IRequestHandler | undefined;
   private pendingToken: Promise<void> | undefined;
 
-  private constructor() { // Made constructor private
-    this.credential = new DefaultAzureCredential();
-  }
-
-  public static async getInstance(): Promise<EntraAuthHandler> {
-    if (!EntraAuthHandler.instance) {
-      EntraAuthHandler.instance = new EntraAuthHandler();
-    }
-    await EntraAuthHandler.instance.ensureToken();
-    return EntraAuthHandler.instance;
+  /** Uses an existing sign-in (Azure CLI, Azure PowerShell, ...) unless another credential is given. */
+  constructor(credential: Pick<TokenCredential, "getToken"> = new DefaultAzureCredential()) {
+    this.credential = credential;
   }
 
   private isTokenExpired(): boolean {
@@ -49,7 +41,11 @@ export class EntraAuthHandler implements IRequestHandler {
   }
 
   private async requestToken(): Promise<void> {
-    this.token = await this.credential.getToken(this.scope);
+    const token = await this.credential.getToken(this.scope);
+    if (!token) {
+      throw new Error("The Microsoft Entra sign-in returned no token.");
+    }
+    this.token = token;
     this.authHandler = azdev.getHandlerFromToken(this.token.token);
   }
 

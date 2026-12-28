@@ -257,6 +257,11 @@ AZURE_DEVOPS_PASSWORD=your-password
 
 # Entra ID Authentication (requires az CLI)
 AZURE_DEVOPS_AUTH_TYPE=entra
+
+# Microsoft sign-in window (Azure DevOps Services only)
+AZURE_DEVOPS_AUTH_TYPE=interactive
+AZURE_DEVOPS_ENTRA_CLIENT_ID=your-app-registration-id
+AZURE_DEVOPS_ENTRA_TENANT_ID=your-tenant-id
 ```
 
 ### Client Configuration
@@ -332,7 +337,9 @@ For Azure DevOps Server (on-premises), create the PAT in your on-premises instan
 | AZURE_DEVOPS_COLLECTION | Collection name for on-premises | No* | - |
 | AZURE_DEVOPS_API_VERSION | API version for on-premises | No | - |
 | AZURE_DEVOPS_FILE_ACCESS_DIRS | Folders the test execution tools may read attachments from and save them to, separated like PATH (`;` on Windows, `:` elsewhere); `*` lifts the folder limit. Credential and key files are always refused | No | working directory and system temp folder |
-| AZURE_DEVOPS_AUTH_TYPE | Authentication type (pat/ntlm/basic/entra) | No | pat |
+| AZURE_DEVOPS_AUTH_TYPE | Authentication type (pat/ntlm/basic/entra/interactive) | No | pat |
+| AZURE_DEVOPS_ENTRA_CLIENT_ID | App registration the user signs in to | With interactive | - |
+| AZURE_DEVOPS_ENTRA_TENANT_ID | Tenant of the Azure DevOps organization | With interactive | - |
 | AZURE_DEVOPS_PERSONAL_ACCESS_TOKEN | Personal access token (for 'pat' auth) | No** | - |
 | AZURE_DEVOPS_USERNAME | Username for NTLM/Basic auth | No** | - |
 | AZURE_DEVOPS_PASSWORD | Password for NTLM/Basic auth | No** | - |
@@ -354,6 +361,20 @@ ALLOWED_TOOLS=listWorkItems,getWorkItemById,searchWorkItems,createWorkItem
 ```
 
 This would only enable the specified work item methods while disabling all others.
+
+#### Microsoft Sign-in Window
+
+With `AZURE_DEVOPS_AUTH_TYPE=interactive` the server opens a Microsoft sign-in window at the first tool call.
+Nothing else has to be installed. On Windows (x64 and arm64) it is the Windows account window, and Windows
+remembers the account, so later sessions normally open no window. Elsewhere the browser opens once per session.
+The server stores no token.
+
+It needs an app registration in the tenant of the Azure DevOps organization:
+
+- **Platform:** Mobile and desktop applications, with the redirect URIs `http://localhost` and
+  `ms-appx-web://Microsoft.AAD.BrokerPlugin/<client ID>`. No secret.
+- **API permissions:** Azure DevOps, delegated: the `vso.*` scopes your tools need, or `user_impersonation` for
+  everything the user can do.
 
 #### Entra ID Authentication
 
