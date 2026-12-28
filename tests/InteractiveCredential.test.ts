@@ -1,3 +1,5 @@
+import * as http from 'http';
+import { AddressInfo } from 'net';
 import { toHandle } from '../src/utils/parentWindow';
 import { InteractiveCredential, RETRY_PAUSE_MS, SIGN_IN_TIMEOUT_MS } from '../src/Services/InteractiveCredential';
 
@@ -18,15 +20,17 @@ describe('toHandle', () => {
 describe('InteractiveCredential', () => {
   let app: { getAllAccounts: jest.Mock; acquireTokenSilent: jest.Mock; acquireTokenInteractive: jest.Mock };
   let credential: InteractiveCredential;
+  let openUrl: jest.Mock;
 
   beforeEach(() => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    openUrl = jest.fn(async () => undefined);
     app = {
       getAllAccounts: jest.fn(async () => []),
       acquireTokenSilent: jest.fn(async () => result('silent')),
       acquireTokenInteractive: jest.fn(async () => result('window'))
     };
-    credential = new InteractiveCredential(OPTIONS, () => app as any, async () => WINDOW);
+    credential = new InteractiveCredential(OPTIONS, () => app as any, async () => WINDOW, openUrl);
   });
   afterEach(() => {
     jest.restoreAllMocks();
@@ -46,6 +50,13 @@ describe('InteractiveCredential', () => {
     expect((await credential.getToken(SCOPE)).token).toBe('silent');
     expect(app.acquireTokenSilent.mock.calls[0][0].account.tenantId).toBe(TENANT);
     expect(app.acquireTokenInteractive).not.toHaveBeenCalled();
+  });
+
+  it('recognizes the tenant whatever the case of its ID', async () => {
+    const tenant = 'abcdef00-1111-1111-1111-111111111111';
+    app.getAllAccounts.mockResolvedValue([account(tenant)]);
+    credential = new InteractiveCredential({ ...OPTIONS, tenantId: tenant.toUpperCase() }, () => app as any, async () => WINDOW, openUrl);
+    expect((await credential.getToken(SCOPE)).token).toBe('silent');
   });
 
   it.each([
@@ -79,6 +90,69 @@ describe('InteractiveCredential', () => {
     const pending = expect(credential.getToken(SCOPE)).rejects.toThrow(/in time/);
     await jest.advanceTimersByTimeAsync(SIGN_IN_TIMEOUT_MS + 1);
     await pending;
+  });
+
+  describe('after nobody answered the window in time', () => {
+    let finish: (value: unknown) => void;
+    let close: (error: Error) => void;
+
+    beforeEach(async () => {
+      jest.useFakeTimers();
+      app.acquireTokenInteractive.mockReturnValueOnce(new Promise((resolve, reject) => { finish = resolve; close = reject; }));
+      const first = expect(credential.getToken(SCOPE)).rejects.toThrow(/may still be open/);
+      await jest.advanceTimersByTimeAsync(SIGN_IN_TIMEOUT_MS + 1);
+      await first;
+      await jest.advanceTimersByTimeAsync(RETRY_PAUSE_MS + 1);
+    });
+
+    it('a retry waits for the open window instead of adding another', async () => {
+      const retry = credential.getToken(SCOPE);
+      await jest.advanceTimersByTimeAsync(1000);
+      finish(result('late'));
+      expect((await retry).token).toBe('late');
+      expect(app.acquireTokenInteractive).toHaveBeenCalledTimes(1);
+    });
+
+    it('a sign-in finished in the meantime is used without a window', async () => {
+      finish(result('late'));
+      await jest.advanceTimersByTimeAsync(0);
+      expect((await credential.getToken(SCOPE)).token).toBe('silent');
+      expect(app.acquireTokenInteractive).toHaveBeenCalledTimes(1);
+    });
+
+    it('a retry opens a new window once the old one is closed', async () => {
+      close(Object.assign(new Error('x'), { errorCode: 'user_canceled' }));
+      await jest.advanceTimersByTimeAsync(0);
+      expect((await credential.getToken(SCOPE)).token).toBe('window');
+      expect(app.acquireTokenInteractive).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('ends an unanswered browser sign-in, so its tab cannot block the next one', async () => {
+    const answer = new Promise<string>((resolve) => {
+      const server = http.createServer((request, response) => {
+        let body = '';
+        request.on('data', (chunk) => (body += chunk));
+        request.on('end', () => { response.end(); server.close(); resolve(`${request.method} ${body}`); });
+      });
+      server.listen(0, '127.0.0.1', () => {
+        const redirect = `http://localhost:${(server.address() as AddressInfo).port}`;
+        app.acquireTokenInteractive.mockImplementationOnce(async ({ openBrowser }) => {
+          await openBrowser(`https://login.invalid/authorize?state=abc%7C1&redirect_uri=${encodeURIComponent(redirect)}`);
+          return new Promise(() => undefined);
+        });
+        ready();
+      });
+    });
+    let ready: () => void = () => undefined;
+    await new Promise<void>((resolve) => { ready = resolve; });
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    const first = expect(credential.getToken(SCOPE)).rejects.toThrow(/in time/);
+    await jest.advanceTimersByTimeAsync(SIGN_IN_TIMEOUT_MS + 1);
+    await first;
+    jest.useRealTimers();
+    expect(await answer).toBe('POST error=access_denied&state=abc%7C1');
+    expect(openUrl).toHaveBeenCalledTimes(1);
   });
 
   it('reports the error code but never the error text, which can name the account', async () => {

@@ -40,11 +40,13 @@ export class InteractiveCredential {
   private app: SignInApp | undefined;
   private account: AccountInfo | undefined;
   private failure: { message: string; at: number } | undefined;
+  private attempt: SignInAttempt | undefined;
 
   constructor(
     private readonly options: InteractiveCredentialOptions,
     private readonly createApp: (options: InteractiveCredentialOptions) => SignInApp = createSignInApp,
-    private readonly findWindow: () => Promise<Buffer | undefined> = findParentWindow
+    private readonly findWindow: () => Promise<Buffer | undefined> = findParentWindow,
+    private readonly openUrl: (url: string) => Promise<void> = openBrowser
   ) {}
 
   public async getToken(scope: string): Promise<AccessToken> {
@@ -59,7 +61,8 @@ export class InteractiveCredential {
     try {
       if (!this.account) {
         // With several accounts from the tenant it isn't clear which one to use, so the window asks.
-        const known = (await app.getAllAccounts()).filter((account) => account.tenantId === this.options.tenantId);
+        const tenantId = this.options.tenantId.toLowerCase();
+        const known = (await app.getAllAccounts()).filter((account) => account.tenantId.toLowerCase() === tenantId);
         if (known.length !== 1) return undefined;
         this.account = known[0];
       }
@@ -76,30 +79,57 @@ export class InteractiveCredential {
       throw new Error(this.failure.message);
     }
     this.failure = undefined;
-    // Puts the sign-in window in front of the one the user is looking at.
-    const windowHandle = await this.findWindow();
-    console.error(`Opening a Microsoft sign-in window for Azure DevOps${windowHandle ? "" : "; it may be behind other windows"}.`);
+    // An earlier window that nobody answered can still be open: wait for that one, don't add a second.
+    const attempt = (this.attempt ??= this.startAttempt(app, scopes));
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new SignInTimeout()), SIGN_IN_TIMEOUT_MS);
     });
     try {
-      return await Promise.race([
-        app.acquireTokenInteractive({
-          scopes,
-          openBrowser,
-          successTemplate: "You are signed in to Azure DevOps. You can close this tab and go back to Claude.",
-          errorTemplate: "The sign-in did not work. Close this tab, go back to Claude and try again.",
-          windowHandle
-        }),
-        timeout
-      ]);
+      return await Promise.race([attempt.result, timeout]);
     } catch (error) {
+      if (error instanceof SignInTimeout) void attempt.cancel();
       this.failure = { message: signInProblem(error), at: Date.now() };
       throw new Error(this.failure.message);
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** Opens the window or the browser. The attempt stays in `this.attempt` until it has really ended. */
+  private startAttempt(app: SignInApp, scopes: string[]): SignInAttempt {
+    let browserUrl: string | undefined;
+    const signIn = async (): Promise<AuthenticationResult> => {
+      // Puts the sign-in window in front of the one the user is looking at.
+      const windowHandle = await this.findWindow();
+      console.error(`Opening a Microsoft sign-in window for Azure DevOps${windowHandle ? "" : "; it may be behind other windows"}.`);
+      return app.acquireTokenInteractive({
+        scopes,
+        openBrowser: async (url) => {
+          await this.openUrl(url);
+          browserUrl = url;
+        },
+        successTemplate: "You are signed in to Azure DevOps. You can close this tab and go back to Claude.",
+        errorTemplate: "The sign-in did not work. Close this tab, go back to Claude and try again.",
+        windowHandle
+      });
+    };
+    const attempt: SignInAttempt = {
+      result: signIn(),
+      // MSAL can't close the Windows window. In the browser a closed tab would never end the attempt.
+      cancel: async () => {
+        if (browserUrl) await endBrowserSignIn(browserUrl);
+      }
+    };
+    const ended = () => {
+      if (this.attempt === attempt) this.attempt = undefined;
+    };
+    attempt.result.then((result) => {
+      // Also when the tool call has given up already: the next call then needs no window.
+      this.account = result.account ?? this.account;
+      ended();
+    }, ended);
+    return attempt;
   }
 
   private keep(result: AuthenticationResult): AccessToken {
@@ -109,13 +139,18 @@ export class InteractiveCredential {
   }
 }
 
+interface SignInAttempt {
+  result: Promise<AuthenticationResult>;
+  cancel(): Promise<void>;
+}
+
 class SignInTimeout extends Error {}
 
 /** The reason in words for the user. MSAL's own text can hold account details, so only its code is used. */
 function signInProblem(error: unknown): string {
   const retry = "Ask the user before trying again; the next attempt opens the window again.";
   if (error instanceof SignInTimeout) {
-    return `Nobody finished the Microsoft sign-in for Azure DevOps in time. ${retry}`;
+    return "Nobody finished the Microsoft sign-in for Azure DevOps in time. Its window may still be open: ask the user to finish or close it before trying again.";
   }
   const code = String((error as { errorCode?: unknown })?.errorCode ?? "").replace(/[^\w.-]/g, "").slice(0, 60);
   if (code === "user_canceled" || code === "access_denied") {
@@ -158,4 +193,20 @@ async function openBrowser(url: string): Promise<void> {
       resolve();
     });
   });
+}
+
+/** Ends MSAL's wait for the browser, with the answer a sign-in page gives when the user declines. */
+async function endBrowserSignIn(signInUrl: string): Promise<void> {
+  const parameters = new URL(signInUrl).searchParams;
+  try {
+    // MSAL listens on this address for the answer.
+    const { port } = new URL(parameters.get("redirect_uri") ?? "");
+    await fetch(`http://127.0.0.1:${port}/`, {
+      method: "POST",
+      body: new URLSearchParams({ error: "access_denied", state: parameters.get("state") ?? "" }),
+      signal: AbortSignal.timeout(5000)
+    });
+  } catch {
+    // It has stopped listening, so the attempt has already ended.
+  }
 }
