@@ -6,6 +6,8 @@ WORKDIR /app
 
 # Copy package files
 COPY package*.json ./
+# package.json installs a local stand-in for keytar from here
+COPY stubs ./stubs
 
 # Install dependencies (ignoring scripts to skip potential issues with prepare)
 RUN npm install --ignore-scripts
