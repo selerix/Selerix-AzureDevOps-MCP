@@ -13,6 +13,11 @@ describe('signInBeforeEachTool', () => {
       run(text);
       return { content: [{ type: 'text', text }] };
     });
+    // A tool without parameters: its handler gets the request's details as the only argument.
+    server.tool('ping', 'Ping', async () => {
+      run('ping');
+      return { content: [] };
+    });
     const client = new Client({ name: 'client', version: '1.0.0' });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(a), client.connect(b)]);
@@ -23,7 +28,7 @@ describe('signInBeforeEachTool', () => {
     const order: string[] = [];
     const run = jest.fn((text) => order.push(text));
     const client = await connect(async () => { order.push('sign-in'); }, run);
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['echo']);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['echo', 'ping']);
     expect(order).toEqual([]);
     const answer = await client.callTool({ name: 'echo', arguments: { text: 'hi' } });
     expect(answer.content).toEqual([{ type: 'text', text: 'hi' }]);
@@ -36,6 +41,26 @@ describe('signInBeforeEachTool', () => {
     const answer = await client.callTool({ name: 'echo', arguments: { text: 'hi' } });
     expect(answer.isError).toBe(true);
     expect(JSON.stringify(answer.content)).toContain('The sign-in was cancelled.');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['echo', { text: 'hi' }],
+    ['ping', {}]
+  ])('does not run %s when the client cancels while the sign-in is open', async (name, args) => {
+    let finishSignIn: () => void = () => undefined;
+    let signInStarted: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => (signInStarted = resolve));
+    const run = jest.fn();
+    const client = await connect(() => new Promise<void>((resolve) => { finishSignIn = resolve; signInStarted(); }), run);
+    const abort = new AbortController();
+    const call = expect(client.callTool({ name, arguments: args }, undefined, { signal: abort.signal })).rejects.toThrow();
+    await started;
+    abort.abort();
+    await call;
+    await new Promise((resolve) => setImmediate(resolve)); // the cancellation reaches the server
+    finishSignIn();
+    await new Promise((resolve) => setImmediate(resolve)); // the server would run the tool now
     expect(run).not.toHaveBeenCalled();
   });
 });

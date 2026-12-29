@@ -27,6 +27,8 @@ export interface InteractiveCredentialOptions {
 export const SIGN_IN_TIMEOUT_MS = 3 * 60 * 1000;
 /** After a cancelled or failed sign-in, how long calls fail at once instead of opening another window. */
 export const RETRY_PAUSE_MS = 30 * 1000;
+/** How long the program that opens the browser has to report that it couldn't. */
+const LAUNCH_GRACE_MS = 5 * 1000;
 
 /**
  * Signs the user in with a Microsoft sign-in window, like the Office apps do.
@@ -152,6 +154,9 @@ function signInProblem(error: unknown): string {
   if (error instanceof SignInTimeout) {
     return "Nobody finished the Microsoft sign-in for Azure DevOps in time. Its window may still be open: ask the user to finish or close it before trying again.";
   }
+  if (error instanceof BrowserLaunchError) {
+    return `The browser could not be opened for the Microsoft sign-in to Azure DevOps. ${retry}`;
+  }
   const code = String((error as { errorCode?: unknown })?.errorCode ?? "").replace(/[^\w.-]/g, "").slice(0, 60);
   if (code === "user_canceled" || code === "access_denied") {
     return `The Microsoft sign-in for Azure DevOps was cancelled. ${retry}`;
@@ -185,12 +190,29 @@ async function openBrowser(url: string): Promise<void> {
     process.platform === "win32"
       ? ["rundll32.exe", ["url.dll,FileProtocolHandler", url]]
       : [process.platform === "darwin" ? "open" : "xdg-open", [url]];
+  await launchBrowserCommand(command as string, args as string[]);
+}
+
+export class BrowserLaunchError extends Error {}
+
+/**
+ * Starts the program that opens the browser, and fails when that program does. One still running after
+ * `graceMs` counts as a success: xdg-open can stay for as long as the browser it started.
+ */
+export async function launchBrowserCommand(command: string, args: string[], graceMs = LAUNCH_GRACE_MS): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(command as string, args as string[], { stdio: "ignore", detached: true });
-    child.once("error", reject);
-    child.once("spawn", () => {
+    const child = spawn(command, args, { stdio: "ignore", detached: true });
+    let timer: NodeJS.Timeout | undefined;
+    const settle = (opened: boolean) => {
+      clearTimeout(timer);
       child.unref();
-      resolve();
+      if (opened) resolve();
+      else reject(new BrowserLaunchError());
+    };
+    child.once("error", () => settle(false));
+    child.once("exit", (code) => settle(code === 0));
+    child.once("spawn", () => {
+      timer = setTimeout(() => settle(true), graceMs);
     });
   });
 }

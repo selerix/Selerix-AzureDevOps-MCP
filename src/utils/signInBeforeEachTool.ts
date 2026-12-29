@@ -11,6 +11,9 @@ export function signInBeforeEachTool(server: McpServer, signIn: { ensureToken():
     const handler = args[args.length - 1] as (...handlerArgs: unknown[]) => unknown;
     return register(...args.slice(0, -1), async (...handlerArgs: unknown[]) => {
       await signIn.ensureToken();
+      // A sign-in can outlast the client's patience. A tool it has given up on must not run: a write would
+      // still happen, and again when retried. The request's details are the last argument.
+      (handlerArgs[handlerArgs.length - 1] as { signal: AbortSignal }).signal.throwIfAborted();
       return handler(...handlerArgs);
     });
   };
