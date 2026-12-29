@@ -67,7 +67,12 @@ export class EntraAuthHandler implements IRequestHandler {
     if (response.message.statusCode !== 401) {
       return false;
     }
-    return !this.token || this.isTokenExpired() || this.wasSentWithOlderToken(response);
+    const resend = !this.token || this.isTokenExpired() || this.wasSentWithOlderToken(response);
+    if (resend) {
+      // Nobody reads this answer once the request is sent again, and unread it would keep its connection open.
+      response.message.resume();
+    }
+    return resend;
   }
 
   /** True when another request has renewed the token since this one was sent. */

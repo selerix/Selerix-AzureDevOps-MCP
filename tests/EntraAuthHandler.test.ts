@@ -18,6 +18,8 @@ describe('EntraAuthHandler', () => {
   // The first request to this path is answered only after releaseSlow().
   let slow: string;
   let releaseSlow: () => void;
+  // The body of every 401.
+  let refusal: string;
 
   const expireToken = () => {
     handler.token.expiresOnTimestamp = Date.now() - 1;
@@ -28,6 +30,7 @@ describe('EntraAuthHandler', () => {
     accepted = 'token-1';
     requests = [];
     slow = '';
+    refusal = '';
     const released = new Promise<void>((resolve) => (releaseSlow = resolve));
     server = http.createServer((req, res) => {
       let body = '';
@@ -37,7 +40,7 @@ describe('EntraAuthHandler', () => {
         requests.push({ method: req.method, token, body });
         if (req.url === slow) await released;
         res.writeHead(token === accepted ? 200 : 401, { 'content-type': 'application/json' });
-        res.end(token === accepted ? '{"ok":true}' : '');
+        res.end(token === accepted ? '{"ok":true}' : refusal);
       });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
@@ -74,6 +77,18 @@ describe('EntraAuthHandler', () => {
     // The next request uses the new token at once.
     await client().get(url + '/next');
     expect(requests[2].token).toBe('token-2');
+  });
+
+  it('does not leave the connection of the rejected request open', async () => {
+    const openSockets = () => process.getActiveResourcesInfo().filter((name) => name === 'TCPSocketWrap').length;
+    const before = openSockets();
+    accepted = 'token-2';
+    // Larger than what Node reads ahead, so the answer stays unfinished unless something reads it.
+    refusal = 'x'.repeat(1024 * 1024);
+    expireToken();
+    expect((await client().get(url + '/a')).statusCode).toBe(200);
+    for (let i = 0; i < 40 && openSockets() > before; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(openSockets()).toBe(before);
   });
 
   it('starts one renewal for requests that fail together', async () => {
