@@ -24,7 +24,7 @@ export class AzureDevOpsService {
 
     // Get the appropriate authentication handler
 
-    if (config.auth?.type === "entra") {
+    if (config.auth?.type === "entra" || config.auth?.type === "interactive") {
       if (config.isOnPremises) {
         throw new Error(
           "Azure Identity (DefaultAzureCredential) authentication is not supported for on-premises Azure DevOps."

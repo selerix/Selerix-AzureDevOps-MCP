@@ -17,6 +17,8 @@ import { PipelinesTools } from './Tools/PipelinesTools';
 import { z } from 'zod';
 import { idSchema, limitSchema, prioritySchema, stepRefSchema } from './utils/toolSchemas';
 import { EntraAuthHandler } from './Services/EntraAuthHandler';
+import { InteractiveCredential } from './Services/InteractiveCredential';
+import { signInBeforeEachTool } from './utils/signInBeforeEachTool';
 import { HTML_FORMAT_FIELD_WARNING, HTML_FORMAT_FIELD_PARAM_NOTE } from './utils/richTextFields';
 
 // Uses the string-instance-method form (not z.iso.*), which works under both Zod 3.25+
@@ -28,8 +30,12 @@ async function main() {
   try {
     // Load configuration
     const azureDevOpsConfig = getAzureDevOpsConfig();
-    if(azureDevOpsConfig.auth?.type === 'entra') {
-      azureDevOpsConfig.entraAuthHandler = await EntraAuthHandler.getInstance();
+    if (azureDevOpsConfig.auth?.type === 'entra') {
+      azureDevOpsConfig.entraAuthHandler = new EntraAuthHandler();
+      await azureDevOpsConfig.entraAuthHandler.ensureToken();
+    } else if (azureDevOpsConfig.auth?.type === 'interactive') {
+      // No sign-in here: clients give a server only seconds to start. The first tool call opens the window.
+      azureDevOpsConfig.entraAuthHandler = new EntraAuthHandler(new InteractiveCredential(azureDevOpsConfig.auth));
     }
     // Load allowed tools
     const allowedTools = getAllowedTools();
@@ -53,6 +59,9 @@ async function main() {
       version: '1.0.0',
       description: 'MCP server for Azure DevOps integration',
     });
+    if (azureDevOpsConfig.entraAuthHandler) {
+      signInBeforeEachTool(server, azureDevOpsConfig.entraAuthHandler);
+    }
 
     // Register Work Item Tools
     allowedTools.has("listWorkItems") && server.tool("listWorkItems", 

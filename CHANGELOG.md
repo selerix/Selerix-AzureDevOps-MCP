@@ -7,6 +7,19 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `AZURE_DEVOPS_AUTH_TYPE=interactive` - sign in with a Microsoft sign-in window instead of a PAT or the Azure
+  CLI. The window opens at the first tool call, not at startup. On Windows it is the Windows account window,
+  which remembers the account; elsewhere the browser opens. Needs `AZURE_DEVOPS_ENTRA_CLIENT_ID` and
+  `AZURE_DEVOPS_ENTRA_TENANT_ID`. The package now includes Microsoft's Windows sign-in files (about 8 MB
+  unpacked).
+
+### Fixed
+
+- With `AZURE_DEVOPS_AUTH_TYPE=entra`, the server now renews its token. Before, it used the token from startup
+  until that expired, so every call failed with a 401 after about an hour.
+
 ## [1.7.4] - 2026-12-25
 
 ### Added

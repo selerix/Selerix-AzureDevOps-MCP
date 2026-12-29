@@ -8,6 +8,7 @@
   },
   "files": [
     "dist/index.js",
+    "dist/windows",
     "dist/THIRD_PARTY_LICENSES.txt",
     "README.md",
     "LICENSE",
@@ -17,7 +18,7 @@
     "clean": "node -e \"for (const d of ['dist', 'build']) require('fs').rmSync(d, { recursive: true, force: true })\"",
     "build": "npm run clean && tsc && npm run bundle",
     "build:ignore-errors": "npm run clean && (tsc --skipLibCheck --noEmitOnError false || node -e 0) && npm run bundle",
-    "bundle": "esbuild build/tsc/index.js --bundle --platform=node --target=node20 --format=cjs --keep-names --sourcemap --log-level=warning --metafile=build/meta.json --outfile=dist/index.js && node scripts/third-party-notices.js build/meta.json dist/THIRD_PARTY_LICENSES.txt",
+    "bundle": "esbuild build/tsc/index.js --bundle --platform=node --target=node20 --format=cjs --keep-names --sourcemap --log-level=warning --metafile=build/meta.json --outfile=dist/index.js && node scripts/copy-windows-sign-in.js dist/windows && node scripts/third-party-notices.js build/meta.json dist/THIRD_PARTY_LICENSES.txt",
     "start": "node dist/index.js",
     "dev": "ts-node src/index.ts",
     "test": "jest",
@@ -55,6 +56,8 @@
   },
   "devDependencies": {
     "@azure/identity": "^4.0.0",
+    "@azure/msal-node": "7.2.5",
+    "@azure/msal-node-extensions": "5.6.5",
     "@modelcontextprotocol/sdk": "^1.23.0",
     "@types/jest": "^30.0.0",
     "@types/node": "^22.13.9",
@@ -62,9 +65,13 @@
     "dotenv": "^16.4.7",
     "esbuild": "0.28.2",
     "jest": "^30.4.2",
+    "keytar": "file:stubs/keytar",
     "ts-jest": "^29.4.12",
     "ts-node": "^10.9.2",
     "typescript": "^5.8.2",
     "zod": "^4.4.3"
+  },
+  "overrides": {
+    "keytar": "$keytar"
   }
 }

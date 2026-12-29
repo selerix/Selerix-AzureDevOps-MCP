@@ -88,7 +88,7 @@ checks before registering each tool — this is how a client can restrict which 
 ### Auth & environment resolution (`config.ts`)
 
 `getAzureDevOpsConfig()` branches on `AZURE_DEVOPS_IS_ON_PREMISES` and `AZURE_DEVOPS_AUTH_TYPE`
-(`pat` | `ntlm` | `basic` | `entra`) to build the `auth` sub-object; `entra` (Azure Identity /
+(`pat` | `ntlm` | `basic` | `entra` | `interactive`) to build the `auth` sub-object; `entra` (Azure Identity /
 `DefaultAzureCredential`, via `EntraAuthHandler`) is cloud-only. It also rejects placeholder values
 left over from the example env files (`your-organization`, `your-personal-access-token`, etc.) so
 a copy-pasted `.env` fails fast instead of hitting the API with garbage.
@@ -107,7 +107,8 @@ must stay in sync with the env vars `config.ts` actually reads.
 The tarball's code is `dist/index.js`, a single esbuild bundle that includes every runtime
 package, so it runs with plain `node` and no `npm install`. That is why all packages, runtime
 ones included, live in `devDependencies`. A new runtime import must be bundleable: no computed
-`require` paths and no native addons.
+`require` paths and no native addons. The one exception is `@azure/msal-node-runtime`, whose Windows files
+`scripts/copy-windows-sign-in.js` copies to `dist/windows/` for the sign-in window; they load only when it opens.
 
 Because the bundle redistributes third-party code, `npm run bundle` also writes
 `dist/THIRD_PARTY_LICENSES.txt` (via `scripts/third-party-notices.js`, from esbuild's metafile),

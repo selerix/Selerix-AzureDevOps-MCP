@@ -86,7 +86,7 @@ export function getAzureDevOpsConfig(): AzureDevOpsConfig {
 
   // Authentication configuration
   const authTypeInput = process.env.AZURE_DEVOPS_AUTH_TYPE || 'pat';
-  const authType = (authTypeInput === 'ntlm' || authTypeInput === 'basic' || authTypeInput === 'pat' || authTypeInput === 'entra')
+  const authType = (authTypeInput === 'ntlm' || authTypeInput === 'basic' || authTypeInput === 'pat' || authTypeInput === 'entra' || authTypeInput === 'interactive')
     ? authTypeInput
     : 'pat';
 
@@ -97,6 +97,17 @@ export function getAzureDevOpsConfig(): AzureDevOpsConfig {
       throw new Error('Azure Identity (DefaultAzureCredential) authentication is not supported for on-premises Azure DevOps.');
     }
     auth = { type: 'entra' };
+  } else if (authType === 'interactive') {
+    if (isOnPremises) {
+      throw new Error('The Microsoft sign-in window is not supported for on-premises Azure DevOps.');
+    }
+    const clientId = process.env.AZURE_DEVOPS_ENTRA_CLIENT_ID;
+    const tenantId = process.env.AZURE_DEVOPS_ENTRA_TENANT_ID;
+    const guid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+    if (!clientId || !tenantId || !guid.test(clientId) || !guid.test(tenantId)) {
+      throw new Error('AZURE_DEVOPS_AUTH_TYPE=interactive needs AZURE_DEVOPS_ENTRA_CLIENT_ID and AZURE_DEVOPS_ENTRA_TENANT_ID, both GUIDs.');
+    }
+    auth = { type: 'interactive', clientId, tenantId };
   } else if (isOnPremises) {
     switch (authType) {
       case 'ntlm':
@@ -142,7 +153,7 @@ export function getAzureDevOpsConfig(): AzureDevOpsConfig {
       }
       auth = { type: 'pat' };
     } else { // If not 'pat' and not 'entra' (already handled), then it's an unsupported type for cloud
-      throw new Error(`Unsupported auth type "${authType}" for Azure DevOps cloud. Must be 'pat' or 'entra'.`);
+      throw new Error(`Unsupported auth type "${authType}" for Azure DevOps cloud. Must be 'pat', 'entra' or 'interactive'.`);
     }
   }
 

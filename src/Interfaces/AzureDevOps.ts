@@ -3,7 +3,7 @@ import { EntraAuthHandler } from "../Services/EntraAuthHandler";
 /**
  * Defines the possible authentication types for Azure DevOps.
  */
-export type AzureDevOpsAuthType = 'pat' | 'ntlm' | 'basic' | 'entra';
+export type AzureDevOpsAuthType = 'pat' | 'ntlm' | 'basic' | 'entra' | 'interactive';
 
 /**
  * Configuration for Personal Access Token (PAT) authentication.
@@ -39,9 +39,18 @@ export interface AzureIdentityAuth {
 }
 
 /**
+ * Configuration for signing in with a Microsoft sign-in window.
+ */
+export interface InteractiveAuth {
+  type: 'interactive';
+  clientId: string;
+  tenantId: string;
+}
+
+/**
  * Union type for all possible Azure DevOps authentication configurations.
  */
-export type AzureDevOpsAuthConfig = PatAuth | NtlmAuth | BasicAuth | AzureIdentityAuth;
+export type AzureDevOpsAuthConfig = PatAuth | NtlmAuth | BasicAuth | AzureIdentityAuth | InteractiveAuth;
 
 /**
  * Interface for Azure DevOps configuration
